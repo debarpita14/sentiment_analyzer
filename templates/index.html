@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Real-Time Mastodon Sentiment Analyzer</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
+    <script>
+        let intervalId = null;
+        let currentKeyword = '';
+        let currentPage = 1;
+        let totalPages = 0;
+        let isLoading = false;
+
+        function fetchResults(keyword = null, page = 1) {
+            // Use current keyword if none provided
+            if (!keyword) {
+                keyword = document.getElementById("keyword").value;
+            }
+            
+            if (!keyword || isLoading) return;
+
+            isLoading = true;
+            currentPage = page;
+
+            // Show loading state
+            const resultsList = document.getElementById("results");
+            const resultsHeader = document.getElementById("result-header");
+            const welcomeMessage = document.querySelector(".welcome-message");
+            const paginationContainer = document.querySelector(".pagination-container");
+            
+            if (welcomeMessage) {
+                welcomeMessage.style.display = 'none';
+            }
+            
+            resultsHeader.style.display = 'block';
+            resultsHeader.innerText = `Analyzing "${keyword}" - Page ${page}...`;
+            resultsList.innerHTML = '<div class="loading">Loading sentiment analysis...</div>';
+            paginationContainer.style.display = 'none';
+
+            // Make API call with page parameter
+            fetch(`/analyze?keyword=${encodeURIComponent(keyword)}&page=${page}`)
+                .then(response => response.json())
+                .then(data => {
+                    isLoading = false;
+                    resultsList.innerHTML = "";
+                    
+                    if (data.error) {
+                        resultsList.innerHTML = `<div class="loading error">Error: ${data.error}</div>`;
+                        return;
+                    }
+
+                    if (data.results.length === 0) {
+                        resultsList.innerHTML = '<div class="loading">No results found for this keyword.</div>';
+                        resultsHeader.innerText = `No results for "${keyword}"`;
+                        return;
+                    }
+
+                    // Store pagination info
+                    totalPages = data.total_pages;
+                    
+                    // Display results
+                    data.results.forEach((item, index) => {
+                        const resultNumber = ((page - 1) * 10) + index + 1;
+                        const li = document.createElement("li");
+                        li.innerHTML = `
+                            <div class="result-number">${resultNumber}</div>
+                            <div class="avatar">${item.user.charAt(0).toUpperCase()}</div>
+                            <div class="result-content">
+                                <div class="sentiment ${item.sentiment}">${item.sentiment} (${item.polarity})</div>
+                                <div><strong>@${item.user}:</strong> ${item.text}</div>
+                            </div>
+                        `;
+                        resultsList.appendChild(li);
+                    });
+
+                    // Update header
+                    resultsHeader.innerText = `"${keyword}" - Page ${page} of ${totalPages} (${data.total} total results)`;
+                    
+                    // Show pagination
+                    if (totalPages > 1) {
+                        createPagination(keyword, page, totalPages);
+                        paginationContainer.style.display = 'flex';
+                    } else {
+                        paginationContainer.style.display = 'none';
+                    }
+                })
+                .catch(error => {
+                    isLoading = false;
+                    resultsList.innerHTML = `<div class="loading error">Network error: ${error.message}</div>`;
+                });
+        }
+
+        function createPagination(keyword, currentPage, totalPages) {
+            const paginationContainer = document.querySelector(".pagination-container");
+            paginationContainer.innerHTML = '';
+
+            // Previous button
+            const prevBtn = document.createElement("button");
+            prevBtn.className = "pagination-btn";
+            prevBtn.innerHTML = "← Previous";
+            prevBtn.disabled = currentPage === 1;
+            prevBtn.onclick = () => {
+                if (currentPage > 1) {
+                    fetchResults(keyword, currentPage - 1);
+                }
+            };
+            paginationContainer.appendChild(prevBtn);
+
+            // Page numbers container
+            const numbersContainer = document.createElement("div");
+            numbersContainer.className = "page-numbers";
+            
+            // Show page numbers (with smart truncation for many pages)
+            const startPage = Math.max(1, currentPage - 2);
+            const endPage = Math.min(totalPages, currentPage + 2);
+            
+            // First page if not in range
+            if (startPage > 1) {
+                const firstBtn = createPageButton(keyword, 1, currentPage);
+                numbersContainer.appendChild(firstBtn);
+                
+                if (startPage > 2) {
+                    const dots = document.createElement("span");
+                    dots.className = "page-dots";
+                    dots.textContent = "...";
+                    numbersContainer.appendChild(dots);
+                }
+            }
+            
+            // Page range
+            for (let i = startPage; i <= endPage; i++) {
+                const pageBtn = createPageButton(keyword, i, currentPage);
+                numbersContainer.appendChild(pageBtn);
+            }
+            
+            // Last page if not in range
+            if (endPage < totalPages) {
+                if (endPage < totalPages - 1) {
+                    const dots = document.createElement("span");
+                    dots.className = "page-dots";
+                    dots.textContent = "...";
+                    numbersContainer.appendChild(dots);
+                }
+                
+                const lastBtn = createPageButton(keyword, totalPages, currentPage);
+                numbersContainer.appendChild(lastBtn);
+            }
+            
+            paginationContainer.appendChild(numbersContainer);
+
+            // Next button
+            const nextBtn = document.createElement("button");
+            nextBtn.className = "pagination-btn next-btn";
+            nextBtn.innerHTML = "Next →";
+            nextBtn.disabled = currentPage === totalPages;
+            nextBtn.onclick = () => {
+                if (currentPage < totalPages) {
+                    fetchResults(keyword, currentPage + 1);
+                }
+            };
+            paginationContainer.appendChild(nextBtn);
+        }
+
+        function createPageButton(keyword, pageNum, currentPage) {
+            const btn = document.createElement("button");
+            btn.className = `page-btn ${pageNum === currentPage ? 'active' : ''}`;
+            btn.textContent = pageNum;
+            btn.onclick = () => fetchResults(keyword, pageNum);
+            return btn;
+        }
+
+        function startFetching() {
+            const keyword = document.getElementById("keyword").value;
+            if (!keyword) return;
+
+            currentKeyword = keyword;
+            currentPage = 1;
+            clearInterval(intervalId);
+            fetchResults(keyword, 1);
+            
+            // Auto-refresh current page every 30 seconds
+            intervalId = setInterval(() => {
+                fetchResults(currentKeyword, currentPage);
+            }, 30000);
+        }
+
+        function stopFetching() {
+            if (intervalId) {
+                clearInterval(intervalId);
+                intervalId = null;
+            }
+        }
+
+        function clearResults() {
+            stopFetching();
+            document.getElementById("keyword").value = '';
+            document.getElementById("results").innerHTML = '';
+            document.getElementById("result-header").style.display = 'none';
+            document.querySelector(".pagination-container").style.display = 'none';
+            if (document.querySelector(".welcome-message")) {
+                document.querySelector(".welcome-message").style.display = 'block';
+            }
+            currentPage = 1;
+            totalPages = 0;
+            currentKeyword = '';
+        }
+
+        // Keyboard navigation
+        document.addEventListener('keydown', function(e) {
+            if (totalPages <= 1) return;
+            
+            if (e.key === 'ArrowLeft' && currentPage > 1) {
+                fetchResults(currentKeyword, currentPage - 1);
+            } else if (e.key === 'ArrowRight' && currentPage < totalPages) {
+                fetchResults(currentKeyword, currentPage + 1);
+            }
+        });
+    </script>
+</head>
+<body>
+    <!-- Fixed header with search -->
+    <div class="header">
+        <h1>Real-Time Mastodon Sentiment Analyzer</h1>
+        <form class="search-form" onsubmit="startFetching(); return false;">
+            <input type="text" id="keyword" placeholder="Enter a keyword or hashtag" required>
+            <button type="submit">Analyze</button>
+            <button type="button" onclick="clearResults()" class="clear-btn">Clear</button>
+        </form>
+    </div>
+
+    <!-- Results area -->
+    <div class="results-container">
+        <div class="welcome-message">
+            <h3>Welcome to Mastodon Sentiment Analyzer!</h3>
+            <p>Enter a keyword or hashtag above to analyze the sentiment of recent Mastodon posts.</p>
+            <p><small>Use arrow keys to navigate between pages once results are loaded.</small></p>
+        </div>
+        
+        <h2 id="result-header" class="results-header"></h2>
+        <ul id="results" class="results-list"></ul>
+        
+        <!-- Pagination controls -->
+        <div class="pagination-container">
+            <!-- Pagination buttons will be inserted here by JavaScript -->
+        </div>
+    </div>
+</body>
+</html>
